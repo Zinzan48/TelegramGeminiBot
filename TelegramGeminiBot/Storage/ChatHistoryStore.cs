@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     chat_id INTEGER NOT NULL,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
-    created_utc TEXT NOT NULL
+    created_utc TEXT NOT NULL,
+    sender TEXT NULL
 );
 -- Queries filter by chat and order by id; the older (chat_id, created_utc) index was never used.
 DROP INDEX IF EXISTS idx_chat_messages_chat_id_created_utc;
@@ -46,20 +47,32 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id
     ON chat_messages(chat_id, id DESC);";
 
         await command.ExecuteNonQueryAsync(cancellationToken);
+
+        // Databases created by 0.2.x and earlier have no sender column. Adding a nullable column keeps
+        // existing rows and stays readable by older versions of the bot.
+        var columns = connection.CreateCommand();
+        columns.CommandText = "SELECT COUNT(*) FROM pragma_table_info('chat_messages') WHERE name = 'sender';";
+        if (Convert.ToInt64(await columns.ExecuteScalarAsync(cancellationToken)) == 0)
+        {
+            var alter = connection.CreateCommand();
+            alter.CommandText = "ALTER TABLE chat_messages ADD COLUMN sender TEXT NULL;";
+            await alter.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     /// <summary>
     /// Stores one question/answer pair and trims the chat to <paramref name="keepLast"/> messages
     /// in a single transaction, so a failure never leaves half an exchange behind.
     /// </summary>
-    public async Task SaveExchangeAsync(long chatId, string userContent, string assistantContent, DateTimeOffset createdUtc, int keepLast, CancellationToken cancellationToken)
+    /// <param name="userSender">Display name of the group member who asked; null in private chats.</param>
+    public async Task SaveExchangeAsync(long chatId, string userContent, string? userSender, string assistantContent, DateTimeOffset createdUtc, int keepLast, CancellationToken cancellationToken)
     {
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
 
-        await InsertAsync(connection, transaction, chatId, "User", userContent, createdUtc, cancellationToken);
-        await InsertAsync(connection, transaction, chatId, "Assistant", assistantContent, createdUtc, cancellationToken);
+        await InsertAsync(connection, transaction, chatId, "User", userContent, userSender, createdUtc, cancellationToken);
+        await InsertAsync(connection, transaction, chatId, "Assistant", assistantContent, null, createdUtc, cancellationToken);
         if (keepLast > 0)
         {
             await TrimAsync(connection, transaction, chatId, keepLast, cancellationToken);
@@ -72,7 +85,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id
     {
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
-        await InsertAsync(connection, null, chatId, role, content, createdUtc, cancellationToken);
+        await InsertAsync(connection, null, chatId, role, content, null, createdUtc, cancellationToken);
     }
 
     public async Task<IReadOnlyList<ChatMessage>> GetRecentMessagesAsync(long chatId, int maxMessages, CancellationToken cancellationToken)
@@ -87,7 +100,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id
 
         var command = connection.CreateCommand();
         command.CommandText = @"
-SELECT role, content, created_utc
+SELECT role, content, created_utc, sender
 FROM chat_messages
 WHERE chat_id = $chatId
 ORDER BY id DESC
@@ -103,7 +116,8 @@ LIMIT $limit;";
             var content = reader.GetString(1);
             var createdUtcRaw = reader.GetString(2);
             var createdUtc = DateTimeOffset.Parse(createdUtcRaw, null, System.Globalization.DateTimeStyles.RoundtripKind);
-            results.Add(new ChatMessage(role, content, createdUtc));
+            var sender = reader.IsDBNull(3) ? null : reader.GetString(3);
+            results.Add(new ChatMessage(role, content, createdUtc, sender));
         }
 
         results.Reverse();
@@ -135,15 +149,16 @@ LIMIT $limit;";
         await TrimAsync(connection, null, chatId, keepLast, cancellationToken);
     }
 
-    private static async Task InsertAsync(SqliteConnection connection, SqliteTransaction? transaction, long chatId, string role, string content, DateTimeOffset createdUtc, CancellationToken cancellationToken)
+    private static async Task InsertAsync(SqliteConnection connection, SqliteTransaction? transaction, long chatId, string role, string content, string? sender, DateTimeOffset createdUtc, CancellationToken cancellationToken)
     {
         var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "INSERT INTO chat_messages (chat_id, role, content, created_utc) VALUES ($chatId, $role, $content, $createdUtc);";
+        command.CommandText = "INSERT INTO chat_messages (chat_id, role, content, created_utc, sender) VALUES ($chatId, $role, $content, $createdUtc, $sender);";
         command.Parameters.AddWithValue("$chatId", chatId);
         command.Parameters.AddWithValue("$role", role);
         command.Parameters.AddWithValue("$content", content);
         command.Parameters.AddWithValue("$createdUtc", createdUtc.UtcDateTime.ToString("O"));
+        command.Parameters.AddWithValue("$sender", (object?)sender ?? DBNull.Value);
 
         await command.ExecuteNonQueryAsync(cancellationToken);
     }

@@ -225,8 +225,10 @@ public sealed class Worker : BackgroundService
                 return;
         }
 
-        // History is kept per chat, so everyone in a group shares one history.
+        // History is kept per chat, so everyone in a group shares one history; the sender name lets
+        // the AI tell group members apart.
         var chatId = message.Chat.Id;
+        var sender = PromptBuilder.SenderName(message);
 
         // Shown while waiting for this chat's turn and while the CLI runs.
         var typing = TypingIndicator.Start(
@@ -239,7 +241,7 @@ public sealed class Worker : BackgroundService
             using var gate = await _chatQueue.AcquireAsync(chatId, cancellationToken);
 
             var history = await _historyStore.GetRecentMessagesAsync(chatId, _historyOptions.MaxMessages, cancellationToken);
-            var prompt = PromptBuilder.BuildPrompt(text, history);
+            var prompt = PromptBuilder.BuildPrompt(text, history, sender);
 
             try
             {
@@ -265,8 +267,8 @@ public sealed class Worker : BackgroundService
 
             // Save the exchange only after Telegram accepted the reply. Holding the chat lock until
             // then keeps a concurrent /reset from being undone by this save.
-            await ReplyAsync(message, response, cancellationToken);
-            await _historyStore.SaveExchangeAsync(chatId, text, response, DateTimeOffset.UtcNow, _historyOptions.MaxMessages, cancellationToken);
+            await ReplyFormattedAsync(message, response, cancellationToken);
+            await _historyStore.SaveExchangeAsync(chatId, text, sender, response, DateTimeOffset.UtcNow, _historyOptions.MaxMessages, cancellationToken);
         }
         finally
         {
@@ -330,17 +332,43 @@ public sealed class Worker : BackgroundService
     /// </summary>
     private async Task ReplyAsync(Message source, string text, CancellationToken cancellationToken)
     {
-        var quote = source.Chat.Type is ChatType.Group or ChatType.Supergroup;
         var first = true;
         foreach (var chunk in TelegramMessageSplitter.Split(text))
         {
-            var replyParameters = quote && first
-                ? new ReplyParameters { MessageId = source.Id, AllowSendingWithoutReply = true }
-                : null;
-            await _botClient.SendMessage(source.Chat, chunk, replyParameters: replyParameters, cancellationToken: cancellationToken);
+            await _botClient.SendMessage(source.Chat, chunk, replyParameters: QuoteIfGroup(source, first), cancellationToken: cancellationToken);
             first = false;
         }
     }
+
+    /// <summary>
+    /// Sends the AI's Markdown as Telegram HTML. A chunk Telegram refuses to parse (400) is resent as
+    /// plain text, so a formatting mistake costs the styling, never the answer.
+    /// </summary>
+    private async Task ReplyFormattedAsync(Message source, string markdown, CancellationToken cancellationToken)
+    {
+        var first = true;
+        foreach (var chunk in TelegramHtmlFormatter.SplitMarkdown(markdown))
+        {
+            var replyParameters = QuoteIfGroup(source, first);
+            try
+            {
+                await _botClient.SendMessage(source.Chat, TelegramHtmlFormatter.ToHtml(chunk), ParseMode.Html,
+                    replyParameters, cancellationToken: cancellationToken);
+            }
+            catch (ApiRequestException ex) when (ex.ErrorCode == 400)
+            {
+                _logger.LogWarning("Telegram rejected the formatted reply ({Reason}); sending it as plain text.", ex.Message);
+                await _botClient.SendMessage(source.Chat, chunk, replyParameters: replyParameters, cancellationToken: cancellationToken);
+            }
+
+            first = false;
+        }
+    }
+
+    private static ReplyParameters? QuoteIfGroup(Message source, bool firstChunk) =>
+        firstChunk && source.Chat.Type is ChatType.Group or ChatType.Supergroup
+            ? new ReplyParameters { MessageId = source.Id, AllowSendingWithoutReply = true }
+            : null;
 
     private UpdateType[] BuildAllowedUpdates()
     {
