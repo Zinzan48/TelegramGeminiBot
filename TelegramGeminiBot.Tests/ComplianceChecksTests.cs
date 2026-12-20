@@ -12,9 +12,21 @@ public class ComplianceChecksTests
     private static PreflightCheck? Find(IReadOnlyList<PreflightCheck> checks, string name) => checks.SingleOrDefault(c => c.Name == name);
 
     private static IReadOnlyList<PreflightCheck> Run(BotOptions? bot = null, GeminiOptions? gemini = null, ChatHistoryOptions? history = null,
-        bool keyInAppSettings = false, string? envKey = null) =>
+        bool keyInAppSettings = false, string? envKey = null, bool offerNewKey = true) =>
         ComplianceChecks.Check(bot ?? new BotOptions { PrivacyPolicyUrl = "https://example.com/p" }, gemini ?? new GeminiOptions(),
-            history ?? new ChatHistoryOptions { EncryptionKey = Key }, keyInAppSettings, envKey);
+            history ?? new ChatHistoryOptions { EncryptionKey = Key }, keyInAppSettings, envKey, offerNewKey);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("AAAA")]
+    public void StartupResults_NeverContainKeyMaterial(string configuredKey)
+    {
+        var check = Find(Run(history: new ChatHistoryOptions { EncryptionKey = configuredKey }, offerNewKey: false), "Chat history storage")!;
+
+        var words = $"{check.Detail} {check.Fix}".Split([' ', '"', '\n', '\r', '`', ','], StringSplitOptions.RemoveEmptyEntries);
+        Assert.DoesNotContain(words, w => HistoryCipher.TryParseKey(w.TrimEnd('.'), out _));
+        Assert.Contains("doctor", check.Fix);
+    }
 
     [Fact]
     public void FullyConfigured_HasNoWarnings()

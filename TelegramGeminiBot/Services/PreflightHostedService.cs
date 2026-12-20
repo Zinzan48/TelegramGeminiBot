@@ -19,7 +19,7 @@ public sealed class PreflightHostedService(
     {
         var checks = await CliPreflight.CheckBackendAsync(options.Value, cancellationToken);
         var complianceChecks = ComplianceChecks.Check(botOptions.Value, options.Value, historyOptions.Value,
-            compliance.EncryptionKeyInAppSettings, Environment.GetEnvironmentVariable("GEMINI_API_KEY"));
+            compliance.EncryptionKeyInAppSettings, Environment.GetEnvironmentVariable("GEMINI_API_KEY"), offerNewKey: false);
 
         foreach (var check in checks.Concat(complianceChecks))
         {

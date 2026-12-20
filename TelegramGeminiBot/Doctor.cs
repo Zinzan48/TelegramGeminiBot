@@ -44,7 +44,7 @@ public static class Doctor
         }
 
         checks.AddRange(ComplianceChecks.Check(bot, gemini, history, compliance.EncryptionKeyInAppSettings,
-            Environment.GetEnvironmentVariable("GEMINI_API_KEY")));
+            Environment.GetEnvironmentVariable("GEMINI_API_KEY"), offerNewKey: true));
 
         if (gemini.Backend == AiBackend.GeminiCli)
         {

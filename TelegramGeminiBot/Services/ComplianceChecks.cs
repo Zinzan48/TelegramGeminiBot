@@ -13,10 +13,14 @@ public sealed record ComplianceSettings(bool EncryptionKeyInAppSettings);
 public static class ComplianceChecks
 {
     /// <param name="encryptionKeyInAppSettings">True when appsettings*.json, which sits next to the database, holds the key.</param>
+    /// <param name="offerNewKey">
+    /// True only for the interactive doctor command. Startup results go to log files, which must never
+    /// receive key material, so there the fix only says to run doctor.
+    /// </param>
     public static IReadOnlyList<PreflightCheck> Check(BotOptions bot, GeminiOptions gemini, ChatHistoryOptions history,
-        bool encryptionKeyInAppSettings, string? environmentApiKey)
+        bool encryptionKeyInAppSettings, string? environmentApiKey, bool offerNewKey)
     {
-        var checks = new List<PreflightCheck> { CheckHistory(history, encryptionKeyInAppSettings) };
+        var checks = new List<PreflightCheck> { CheckHistory(history, encryptionKeyInAppSettings, offerNewKey) };
 
         checks.Add(string.IsNullOrWhiteSpace(bot.PrivacyPolicyUrl)
             ? new PreflightCheck("Privacy policy", CheckStatus.Warning,
@@ -39,7 +43,7 @@ public static class ComplianceChecks
         return checks;
     }
 
-    private static PreflightCheck CheckHistory(ChatHistoryOptions history, bool encryptionKeyInAppSettings)
+    private static PreflightCheck CheckHistory(ChatHistoryOptions history, bool encryptionKeyInAppSettings, bool offerNewKey)
     {
         const string name = "Chat history storage";
         if (!history.Enabled)
@@ -47,9 +51,11 @@ public static class ComplianceChecks
             return new PreflightCheck(name, CheckStatus.Ok, "Off: nothing is stored.");
         }
 
-        var setNewKey = "Store this newly generated key outside appsettings.json:" + Environment.NewLine +
-                        CommandHints.SetSetting("ChatHistory:EncryptionKey", HistoryCipher.GenerateKey(), allowAppSettings: false) + Environment.NewLine +
-                        "Keep a copy: without it the history cannot be read.";
+        var setNewKey = offerNewKey
+            ? "Store this newly generated key outside appsettings.json:" + Environment.NewLine +
+              CommandHints.SetSetting("ChatHistory:EncryptionKey", HistoryCipher.GenerateKey(), allowAppSettings: false) + Environment.NewLine +
+              "Keep a copy: without it the history cannot be read."
+            : $"Run `{CommandHints.Doctor()}` to generate a key and get the command that stores it outside appsettings.json.";
 
         if (string.IsNullOrWhiteSpace(history.EncryptionKey))
         {
