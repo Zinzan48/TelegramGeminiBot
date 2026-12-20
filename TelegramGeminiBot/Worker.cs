@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using Telegram.Bot;
+using Telegram.Bot.Exceptions;
 using Telegram.Bot.Types;
 using Telegram.Bot.Types.Enums;
 using TelegramGeminiBot.Configuration;
@@ -75,6 +76,8 @@ public sealed class Worker : BackgroundService
         }
 
         int? offset = null;
+        var backoff = new PollingBackoff();
+        var conflictReported = false;
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -82,6 +85,8 @@ public sealed class Worker : BackgroundService
             try
             {
                 updates = await _botClient.GetUpdates(offset: offset, timeout: 30, allowedUpdates: _allowedUpdates, cancellationToken: stoppingToken);
+                backoff.Reset();
+                conflictReported = false;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -89,8 +94,37 @@ public sealed class Worker : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to poll updates.");
-                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+                var delay = backoff.NextDelay();
+                if (ex is ApiRequestException { ErrorCode: 409 })
+                {
+                    // Telegram allows one getUpdates consumer per token; the other instance keeps winning.
+                    if (!conflictReported)
+                    {
+                        _logger.LogCritical(
+                            "Telegram rejected polling with 409 Conflict: another instance is using this bot token " +
+                            "(or a webhook is set). Stop the other instance. Retrying with back-off up to {Max}s.",
+                            PollingBackoff.Maximum.TotalSeconds);
+                        conflictReported = true;
+                    }
+                    else
+                    {
+                        _logger.LogDebug("Still 409 Conflict; retrying in {Delay}s.", delay.TotalSeconds);
+                    }
+                }
+                else
+                {
+                    _logger.LogError(ex, "Failed to poll updates; retrying in {Delay}s.", delay.TotalSeconds);
+                }
+
+                try
+                {
+                    await Task.Delay(delay, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
                 continue;
             }
 
@@ -200,10 +234,7 @@ public sealed class Worker : BackgroundService
             await _botClient.SendMessage(message.Chat, chunk, cancellationToken: cancellationToken);
         }
 
-        var now = DateTimeOffset.UtcNow;
-        await _historyStore.AddMessageAsync(chatId, "User", text, now, cancellationToken);
-        await _historyStore.AddMessageAsync(chatId, "Assistant", response, now, cancellationToken);
-        await _historyStore.TrimHistoryAsync(chatId, _historyOptions.MaxMessages, cancellationToken);
+        await _historyStore.SaveExchangeAsync(chatId, text, response, DateTimeOffset.UtcNow, _historyOptions.MaxMessages, cancellationToken);
     }
 
     private UpdateType[] BuildAllowedUpdates()

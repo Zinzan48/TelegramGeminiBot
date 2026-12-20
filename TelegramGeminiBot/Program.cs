@@ -38,6 +38,11 @@ if (ProfileSetup.ValidateBackendAccess(activeBot, activeGemini) is { } accessErr
     throw new InvalidOperationException(accessError);
 }
 
+if (ProfileSetup.ValidateGeminiSettings(activeGemini) is { } settingsError)
+{
+    throw new InvalidOperationException(settingsError);
+}
+
 builder.Services.AddSingleton<IOptions<BotOptions>>(Options.Create<BotOptions>(activeBot));
 builder.Services.AddSingleton<IOptions<GeminiOptions>>(Options.Create<GeminiOptions>(activeGemini));
 

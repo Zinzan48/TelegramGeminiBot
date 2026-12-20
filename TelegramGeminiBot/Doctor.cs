@@ -31,6 +31,11 @@ public static class Doctor
                 (gemini.Backend == AiBackend.Antigravity ? $", auth {gemini.AntigravityAuth}" : string.Empty))
             : new("Backend access rules", CheckStatus.Error, accessError));
 
+        if (ProfileSetup.ValidateGeminiSettings(gemini) is { } settingsError)
+        {
+            checks.Add(new("Gemini settings", CheckStatus.Error, settingsError));
+        }
+
         if (gemini.Backend == AiBackend.GeminiCli)
         {
             checks.Add(await CheckNodeAsync(cancellationToken));

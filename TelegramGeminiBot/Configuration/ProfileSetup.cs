@@ -79,6 +79,26 @@ public static class ProfileSetup
         return null;
     }
 
+    /// <summary>Gemini CLI output formats the bot can read. <c>stream-json</c> is an event stream and is not supported.</summary>
+    public static readonly string[] SupportedOutputFormats = ["text", "json"];
+
+    public static bool IsJsonOutput(string? outputFormat) =>
+        string.Equals(outputFormat?.Trim(), "json", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Returns null when the Gemini settings are usable, otherwise what to fix.</summary>
+    public static string? ValidateGeminiSettings(GeminiOptions gemini)
+    {
+        // Antigravity always runs stream-json internally and ignores OutputFormat.
+        if (gemini.Backend != AiBackend.GeminiCli || string.IsNullOrWhiteSpace(gemini.OutputFormat))
+        {
+            return null;
+        }
+
+        return SupportedOutputFormats.Contains(gemini.OutputFormat.Trim(), StringComparer.OrdinalIgnoreCase)
+            ? null
+            : $"OutputFormat '{gemini.OutputFormat}' is not supported. Use one of: {string.Join(", ", SupportedOutputFormats)} (or leave it empty for text).";
+    }
+
     /// <summary>
     /// Fills backend defaults and resolves paths. Does not touch the file system unless
     /// <paramref name="createDirectories"/> is true (doctor runs with false).
