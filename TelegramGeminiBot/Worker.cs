@@ -75,6 +75,15 @@ public sealed class Worker : BackgroundService
             _logger.LogWarning("AllowAllChats is true: any Telegram user can use this bot and your Gemini quota.");
         }
 
+        try
+        {
+            await _botClient.SetMyCommands(BotCommands.Menu, cancellationToken: stoppingToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not register the command menu; commands still work when typed.");
+        }
+
         int? offset = null;
         var backoff = new PollingBackoff();
         var conflictReported = false;
@@ -187,6 +196,17 @@ public sealed class Worker : BackgroundService
             return;
         }
 
+        switch (BotCommands.Parse(message, text, _botUsername))
+        {
+            case BotCommandKind.Start:
+            case BotCommandKind.Help:
+                await ReplyAsync(message, BotCommands.HelpText(_botUsername), cancellationToken);
+                return;
+            case BotCommandKind.Reset:
+                await HandleResetAsync(message, cancellationToken);
+                return;
+        }
+
         text = MessageFilter.Normalize(text, message, _botUsername);
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -194,47 +214,132 @@ public sealed class Worker : BackgroundService
         }
 
         var userId = message.From?.Id ?? message.Chat.Id;
-        if (!_rateLimiter.TryAcquire(userId))
+        switch (_rateLimiter.TryAcquire(userId))
         {
-            _logger.LogInformation("Rate limit hit for user {UserId} in chat {ChatId}.", userId, message.Chat.Id);
-            await _botClient.SendMessage(message.Chat, "Too many requests. Please wait a minute and try again.", cancellationToken: cancellationToken);
-            return;
+            case RateLimitDecision.Limited:
+                _logger.LogInformation("Rate limit hit for user {UserId} in chat {ChatId}.", userId, message.Chat.Id);
+                await ReplyAsync(message, "Too many requests. Please wait a minute and try again.", cancellationToken);
+                return;
+            case RateLimitDecision.AlreadyNotified:
+                _logger.LogDebug("Rate limit still active for user {UserId}; message dropped silently.", userId);
+                return;
         }
 
         // History is kept per chat, so everyone in a group shares one history.
         var chatId = message.Chat.Id;
 
-        using var gate = await _chatQueue.AcquireAsync(chatId, cancellationToken);
-
-        var history = await _historyStore.GetRecentMessagesAsync(chatId, _historyOptions.MaxMessages, cancellationToken);
-        var prompt = PromptBuilder.BuildPrompt(text, history);
+        // Shown while waiting for this chat's turn and while the CLI runs.
+        var typing = TypingIndicator.Start(
+            ct => _botClient.SendChatAction(message.Chat, ChatAction.Typing, cancellationToken: ct),
+            TypingIndicator.DefaultInterval, _logger, cancellationToken);
 
         string response;
         try
         {
-            response = await _gemini.RunAsync(prompt, cancellationToken);
+            using var gate = await _chatQueue.AcquireAsync(chatId, cancellationToken);
+
+            var history = await _historyStore.GetRecentMessagesAsync(chatId, _historyOptions.MaxMessages, cancellationToken);
+            var prompt = PromptBuilder.BuildPrompt(text, history);
+
+            try
+            {
+                response = await _gemini.RunAsync(prompt, cancellationToken);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                await typing.DisposeAsync();
+                _logger.LogWarning("AI CLI timed out for chat {ChatId}.", chatId);
+                await ReplyAsync(message, "The AI took too long to answer. Please try again.", cancellationToken);
+                return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                await typing.DisposeAsync();
+                // The exception (which may include sign-in instructions) is for the operator's log only.
+                _logger.LogError(ex, "AI CLI error for chat {ChatId}.", chatId);
+                await ReplyAsync(message, "Something went wrong while asking the AI. Please try again later.", cancellationToken);
+                return;
+            }
+
+            await typing.DisposeAsync();
+
+            // Save the exchange only after Telegram accepted the reply. Holding the chat lock until
+            // then keeps a concurrent /reset from being undone by this save.
+            await ReplyAsync(message, response, cancellationToken);
+            await _historyStore.SaveExchangeAsync(chatId, text, response, DateTimeOffset.UtcNow, _historyOptions.MaxMessages, cancellationToken);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        finally
         {
-            _logger.LogWarning("AI CLI timed out for chat {ChatId}.", chatId);
-            await _botClient.SendMessage(message.Chat, "The AI took too long to answer. Please try again.", cancellationToken: cancellationToken);
+            await typing.DisposeAsync();
+        }
+    }
+
+    private async Task HandleResetAsync(Message message, CancellationToken cancellationToken)
+    {
+        if (!await IsAllowedToResetAsync(message, cancellationToken))
+        {
+            await ReplyAsync(message, "Only group admins can clear the history.", cancellationToken);
             return;
+        }
+
+        int removed;
+        using (await _chatQueue.AcquireAsync(message.Chat.Id, cancellationToken))
+        {
+            removed = await _historyStore.ClearAsync(message.Chat.Id, cancellationToken);
+        }
+
+        _logger.LogInformation("History cleared for chat {ChatId} by user {UserId} ({Count} messages).",
+            message.Chat.Id, message.From?.Id, removed);
+        await ReplyAsync(message, "History cleared.", cancellationToken);
+    }
+
+    private async Task<bool> IsAllowedToResetAsync(Message message, CancellationToken cancellationToken)
+    {
+        if (message.Chat.Type == ChatType.Private)
+        {
+            return true;
+        }
+
+        // Anonymous group admins post as the group itself.
+        if (message.SenderChat?.Id == message.Chat.Id)
+        {
+            return true;
+        }
+
+        if (message.From is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var member = await _botClient.GetChatMember(message.Chat, message.From.Id, cancellationToken);
+            return member.IsAdmin;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // The exception (which may include sign-in instructions) is for the operator's log only.
-            _logger.LogError(ex, "AI CLI error for chat {ChatId}.", chatId);
-            await _botClient.SendMessage(message.Chat, "Something went wrong while asking the AI. Please try again later.", cancellationToken: cancellationToken);
-            return;
+            // Fail closed: without an answer from Telegram, treat the sender as a regular member.
+            _logger.LogWarning(ex, "Could not check admin status of user {UserId} in chat {ChatId}.", message.From.Id, message.Chat.Id);
+            return false;
         }
+    }
 
-        // Save the exchange only after Telegram accepted the reply.
-        foreach (var chunk in TelegramMessageSplitter.Split(response))
+    /// <summary>
+    /// Sends <paramref name="text"/> in Telegram-sized chunks. In groups the first chunk quotes the
+    /// message it answers, so it is clear who the reply is for.
+    /// </summary>
+    private async Task ReplyAsync(Message source, string text, CancellationToken cancellationToken)
+    {
+        var quote = source.Chat.Type is ChatType.Group or ChatType.Supergroup;
+        var first = true;
+        foreach (var chunk in TelegramMessageSplitter.Split(text))
         {
-            await _botClient.SendMessage(message.Chat, chunk, cancellationToken: cancellationToken);
+            var replyParameters = quote && first
+                ? new ReplyParameters { MessageId = source.Id, AllowSendingWithoutReply = true }
+                : null;
+            await _botClient.SendMessage(source.Chat, chunk, replyParameters: replyParameters, cancellationToken: cancellationToken);
+            first = false;
         }
-
-        await _historyStore.SaveExchangeAsync(chatId, text, response, DateTimeOffset.UtcNow, _historyOptions.MaxMessages, cancellationToken);
     }
 
     private UpdateType[] BuildAllowedUpdates()

@@ -110,6 +110,19 @@ LIMIT $limit;";
         return results;
     }
 
+    /// <summary>Deletes every stored message of one chat and returns how many were removed.</summary>
+    public async Task<int> ClearAsync(long chatId, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM chat_messages WHERE chat_id = $chatId;";
+        command.Parameters.AddWithValue("$chatId", chatId);
+
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     public async Task TrimHistoryAsync(long chatId, int keepLast, CancellationToken cancellationToken)
     {
         if (keepLast <= 0)

@@ -92,6 +92,21 @@ public sealed class ChatHistoryStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Clear_RemovesOnlyThatChat()
+    {
+        await _store.InitializeAsync(CancellationToken.None);
+        var now = DateTimeOffset.UtcNow;
+        await _store.SaveExchangeAsync(1, "q", "a", now, 10, CancellationToken.None);
+        await _store.SaveExchangeAsync(2, "q", "a", now, 10, CancellationToken.None);
+
+        var removed = await _store.ClearAsync(1, CancellationToken.None);
+
+        Assert.Equal(2, removed);
+        Assert.Empty(await _store.GetRecentMessagesAsync(1, 10, CancellationToken.None));
+        Assert.Equal(2, (await _store.GetRecentMessagesAsync(2, 10, CancellationToken.None)).Count);
+    }
+
+    [Fact]
     public async Task Initialize_ReplacesUnusedIndex_AndIsRepeatable()
     {
         await _store.InitializeAsync(CancellationToken.None);
