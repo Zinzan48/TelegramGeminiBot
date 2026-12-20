@@ -124,7 +124,7 @@ The executables are not code-signed, so Windows SmartScreen may stop the first r
 anyway". To check that a zip came from this repository's build:
 
 ```bash
-gh attestation verify TelegramGeminiBot-0.2.0-win-x64-self-contained.zip --repo Zinzan48/TelegramGeminiBot
+gh attestation verify TelegramGeminiBot-0.3.0-win-x64-self-contained.zip --repo Zinzan48/TelegramGeminiBot
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
