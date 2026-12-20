@@ -5,15 +5,23 @@ namespace TelegramGeminiBot.Services;
 
 /// <summary>
 /// Runs before <see cref="Worker"/>. Stops the host and logs install or fix instructions when the
-/// configured AI CLI is missing or unusable.
+/// configured AI CLI is missing or unusable, and logs what the Telegram and Google terms expect
+/// from the current settings (those are warnings and never stop the bot).
 /// </summary>
-public sealed class PreflightHostedService(IOptions<GeminiOptions> options, ILogger<PreflightHostedService> logger) : IHostedService
+public sealed class PreflightHostedService(
+    IOptions<GeminiOptions> options,
+    IOptions<BotOptions> botOptions,
+    IOptions<ChatHistoryOptions> historyOptions,
+    ComplianceSettings compliance,
+    ILogger<PreflightHostedService> logger) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         var checks = await CliPreflight.CheckBackendAsync(options.Value, cancellationToken);
+        var complianceChecks = ComplianceChecks.Check(botOptions.Value, options.Value, historyOptions.Value,
+            compliance.EncryptionKeyInAppSettings, Environment.GetEnvironmentVariable("GEMINI_API_KEY"), offerNewKey: false);
 
-        foreach (var check in checks)
+        foreach (var check in checks.Concat(complianceChecks))
         {
             switch (check.Status)
             {

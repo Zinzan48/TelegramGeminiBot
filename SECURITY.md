@@ -36,3 +36,8 @@ data, that risk is theirs.
   the answers Telegram users get, and their conversations show up in your history.
 - agy updates itself. Run `dotnet run --project TelegramGeminiBot -- doctor` after it does.
 - Run the bot under a low-privilege OS account, not SYSTEM or root.
+- Set `ChatHistory:EncryptionKey` (doctor prints a new one) in user-secrets or the `ChatHistory__EncryptionKey`
+  environment variable, never in `appsettings.json`, and back it up. Message text and sender names are then
+  encrypted with AES-256-GCM; chat IDs, roles and times stay readable. Or set `ChatHistory:Enabled` to `false`.
+- Publish a privacy policy (start from `PRIVACY.template.md`), set `PrivacyPolicyUrl`, and add it in @BotFather.
+  Telegram requires one, and its default policy does not cover sending messages to Google.

@@ -26,9 +26,13 @@ var activeGemini = ProfileSetup.ResolveProfile(geminiProfiles, builder.Configura
 
 ProfileSetup.ApplyGeminiDefaults(activeGemini, builder.Environment.ContentRootPath, AppContext.BaseDirectory, createDirectories: !isDoctor);
 
+var historyOptions = builder.Configuration.GetSection(OptionsRegistration.ChatHistorySection).Get<ChatHistoryOptions>() ?? new ChatHistoryOptions();
+var compliance = new ComplianceSettings(
+    EncryptionKeyInAppSettings: ProfileSetup.IsSetInAppSettings(builder.Configuration, OptionsRegistration.ChatHistorySection + ":EncryptionKey"));
+
 if (isDoctor)
 {
-    return await Doctor.RunAsync(activeBot, activeGemini, doctorInstall, CancellationToken.None);
+    return await Doctor.RunAsync(activeBot, activeGemini, historyOptions, compliance, doctorInstall, CancellationToken.None);
 }
 
 ProfileSetup.ValidateAnnotations(activeBot);
@@ -36,6 +40,11 @@ ProfileSetup.ValidateAnnotations(activeGemini);
 if (ProfileSetup.ValidateBackendAccess(activeBot, activeGemini) is { } accessError)
 {
     throw new InvalidOperationException(accessError);
+}
+
+if (ProfileSetup.ValidateGeminiSettings(activeGemini) is { } settingsError)
+{
+    throw new InvalidOperationException(settingsError);
 }
 
 builder.Services.AddSingleton<IOptions<BotOptions>>(Options.Create<BotOptions>(activeBot));
@@ -55,9 +64,12 @@ builder.Services.AddSingleton<ITelegramBotClient>(sp =>
 builder.Services.AddSingleton(sp =>
 {
     var options = sp.GetRequiredService<IOptions<ChatHistoryOptions>>().Value;
-    return new ChatHistoryStore(Path.GetFullPath(options.DatabasePath, builder.Environment.ContentRootPath));
+    return new ChatHistoryStore(
+        Path.GetFullPath(options.DatabasePath, builder.Environment.ContentRootPath),
+        HistoryCipher.FromSetting(options.EncryptionKey));
 });
 
+builder.Services.AddSingleton(compliance);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(sp => new UserRateLimiter(
     sp.GetRequiredService<IOptions<BotOptions>>().Value.MaxRequestsPerUserPerMinute,
