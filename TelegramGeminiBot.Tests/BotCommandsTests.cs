@@ -24,6 +24,7 @@ public class BotCommandsTests
     [InlineData("/help", BotCommandKind.Help)]
     [InlineData("/reset", BotCommandKind.Reset)]
     [InlineData("/RESET", BotCommandKind.Reset)]
+    [InlineData("/privacy", BotCommandKind.Privacy)]
     [InlineData("/ask", BotCommandKind.Other)]
     public void RecognisesLeadingCommand(string text, BotCommandKind expected)
     {
@@ -56,18 +57,65 @@ public class BotCommandsTests
     }
 
     [Fact]
-    public void HelpText_MentionsTheBotAndTheCommands()
+    public void HelpText_MentionsTheBotTheCommandsAndWhereMessagesGo()
     {
-        var help = BotCommands.HelpText(BotName);
+        var help = BotCommands.HelpText(BotName, historyEnabled: true);
 
         Assert.Contains("@my_bot", help);
         Assert.Contains("/reset", help);
+        Assert.Contains("/privacy", help);
         Assert.Contains("/help", help);
+        Assert.Contains("Google's AI service", help);
+        Assert.Contains("stored", help);
     }
 
     [Fact]
-    public void Menu_UsesValidCommandNames()
+    public void WithHistoryOff_HelpAndMenuDropReset_AndSayNothingIsStored()
     {
-        Assert.All(BotCommands.Menu, c => Assert.Matches("^[a-z0-9_]{1,32}$", c.Command));
+        var help = BotCommands.HelpText(BotName, historyEnabled: false);
+
+        Assert.DoesNotContain("/reset", help);
+        Assert.Contains("Nothing is stored", help);
+        Assert.DoesNotContain(BotCommands.Menu(historyEnabled: false), c => c.Command == "reset");
+    }
+
+    [Fact]
+    public void PrivacyText_LinksThePolicyWhenSet()
+    {
+        var text = BotCommands.PrivacyText("https://example.com/privacy", historyEnabled: true);
+
+        Assert.Contains("Privacy policy: https://example.com/privacy", text);
+        Assert.Contains("Google's AI service", text);
+        Assert.Contains("/reset", text);
+    }
+
+    [Fact]
+    public void PrivacyText_SaysWhenNoPolicyIsPublished()
+    {
+        var text = BotCommands.PrivacyText("", historyEnabled: false);
+
+        Assert.Contains("has not published a privacy policy", text);
+        Assert.DoesNotContain("/reset", text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Menu_UsesValidCommandNames(bool historyEnabled)
+    {
+        Assert.All(BotCommands.Menu(historyEnabled), c => Assert.Matches("^[a-z0-9_]{1,32}$", c.Command));
+    }
+
+    [Theory]
+    [InlineData("https://example.com/privacy", true)]
+    [InlineData("", true)]
+    [InlineData("example.com/privacy", false)]
+    [InlineData("javascript:alert(1)", false)]
+    public void PrivacyPolicyUrl_MustBeHttpWhenSet(string url, bool valid)
+    {
+        var results = new TelegramGeminiBot.Configuration.BotOptions { Token = "t", PrivacyPolicyUrl = url }
+            .Validate(new System.ComponentModel.DataAnnotations.ValidationContext(new object()));
+
+        Assert.Equal(valid, !results.Any());
     }
 }

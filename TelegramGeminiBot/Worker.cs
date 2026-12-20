@@ -88,7 +88,7 @@ public sealed class Worker : BackgroundService
 
         try
         {
-            await _botClient.SetMyCommands(BotCommands.Menu, cancellationToken: stoppingToken);
+            await _botClient.SetMyCommands(BotCommands.Menu(_historyOptions.Enabled), cancellationToken: stoppingToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -211,7 +211,10 @@ public sealed class Worker : BackgroundService
         {
             case BotCommandKind.Start:
             case BotCommandKind.Help:
-                await ReplyAsync(message, BotCommands.HelpText(_botUsername), cancellationToken);
+                await ReplyAsync(message, BotCommands.HelpText(_botUsername, _historyOptions.Enabled), cancellationToken);
+                return;
+            case BotCommandKind.Privacy:
+                await ReplyAsync(message, BotCommands.PrivacyText(_botOptions.PrivacyPolicyUrl, _historyOptions.Enabled), cancellationToken);
                 return;
             case BotCommandKind.Reset:
                 await HandleResetAsync(message, cancellationToken);

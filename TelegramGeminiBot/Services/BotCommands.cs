@@ -10,6 +10,7 @@ public enum BotCommandKind
     Start,
     Help,
     Reset,
+    Privacy,
 
     /// <summary>Any other command, or one addressed to another bot. Handled like a normal message.</summary>
     Other
@@ -19,11 +20,17 @@ public enum BotCommandKind
 public static class BotCommands
 {
     /// <summary>Registered with Telegram (<c>setMyCommands</c>) so they appear in the command menu.</summary>
-    public static IReadOnlyList<BotCommand> Menu { get; } =
-    [
-        new() { Command = "help", Description = "How to use this bot" },
-        new() { Command = "reset", Description = "Clear this chat's history" }
-    ];
+    public static IReadOnlyList<BotCommand> Menu(bool historyEnabled)
+    {
+        var commands = new List<BotCommand> { new() { Command = "help", Description = "How to use this bot" } };
+        if (historyEnabled)
+        {
+            commands.Add(new() { Command = "reset", Description = "Clear this chat's history" });
+        }
+
+        commands.Add(new() { Command = "privacy", Description = "How your messages are handled" });
+        return commands;
+    }
 
     public static BotCommandKind Parse(Message message, string text, string botUsername)
     {
@@ -53,17 +60,46 @@ public static class BotCommands
             "start" => BotCommandKind.Start,
             "help" => BotCommandKind.Help,
             "reset" => BotCommandKind.Reset,
+            "privacy" => BotCommandKind.Privacy,
             _ => BotCommandKind.Other
         };
     }
 
-    public static string HelpText(string botUsername)
+    public static string HelpText(string botUsername, bool historyEnabled)
     {
         var mention = string.IsNullOrWhiteSpace(botUsername) ? "me" : "@" + botUsername;
-        return string.Join('\n',
+        var lines = new List<string>
+        {
             "Send me a message and I'll answer it.",
             $"In a group, mention {mention} so I know the message is for me.",
-            "/reset clears this chat's history (group admins only).",
-            "/help shows this message.");
+            DataNotice(historyEnabled)
+        };
+
+        if (historyEnabled)
+        {
+            lines.Add("/reset clears this chat's history (group admins only).");
+        }
+
+        lines.Add("/privacy shows how your messages are handled.");
+        lines.Add("/help shows this message.");
+        return string.Join('\n', lines);
     }
+
+    public static string PrivacyText(string? privacyPolicyUrl, bool historyEnabled)
+    {
+        var lines = new List<string> { DataNotice(historyEnabled) };
+        if (historyEnabled)
+        {
+            lines.Add("/reset deletes this chat's stored messages.");
+        }
+
+        lines.Add(string.IsNullOrWhiteSpace(privacyPolicyUrl)
+            ? "The operator of this bot has not published a privacy policy yet."
+            : "Privacy policy: " + privacyPolicyUrl.Trim());
+        return string.Join('\n', lines);
+    }
+
+    private static string DataNotice(bool historyEnabled) => historyEnabled
+        ? "Your messages are sent to Google's AI service to answer them, and recent messages are stored on the operator's machine."
+        : "Your messages are sent to Google's AI service to answer them. Nothing is stored after the reply.";
 }
