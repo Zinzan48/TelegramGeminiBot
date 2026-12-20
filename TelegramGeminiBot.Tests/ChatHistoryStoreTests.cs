@@ -220,6 +220,57 @@ INSERT INTO chat_messages (chat_id, role, content, created_utc) VALUES (1, 'User
         Assert.Contains("does not match", ex.Message);
     }
 
+    private static readonly string ForgedCiphertext = HistoryCipher.Prefix + Convert.ToBase64String(new byte[48]);
+
+    [Fact]
+    public async Task UserMessageThatLooksEncrypted_WithoutKey_IsStoredAndReadAsText_AndRestartStillWorks()
+    {
+        Assert.True(HistoryCipher.IsEncrypted(ForgedCiphertext)); // It really has the encrypted shape.
+        await _store.InitializeAsync(CancellationToken.None);
+        await _store.SaveExchangeAsync(1, ForgedCiphertext, null, "ok", DateTimeOffset.UtcNow, 10, CancellationToken.None);
+
+        await new ChatHistoryStore(DatabasePath).InitializeAsync(CancellationToken.None);
+        var history = await _store.GetRecentMessagesAsync(1, 10, CancellationToken.None);
+
+        Assert.Equal([ForgedCiphertext, "ok"], history.Select(m => m.Content));
+    }
+
+    [Fact]
+    public async Task UserMessageThatLooksEncrypted_IsEncryptedForRealWhenAKeyIsAdded()
+    {
+        await _store.InitializeAsync(CancellationToken.None);
+        await _store.SaveExchangeAsync(1, ForgedCiphertext, null, "ok", DateTimeOffset.UtcNow, 10, CancellationToken.None);
+
+        var key = HistoryCipher.GenerateKey();
+        Assert.Equal(2, await new ChatHistoryStore(DatabasePath, HistoryCipher.FromSetting(key)).InitializeAsync(CancellationToken.None));
+
+        var history = await new ChatHistoryStore(DatabasePath, HistoryCipher.FromSetting(key)).GetRecentMessagesAsync(1, 10, CancellationToken.None);
+        Assert.Equal([ForgedCiphertext, "ok"], history.Select(m => m.Content));
+    }
+
+    [Fact]
+    public async Task DamagedEncryptedRow_IsSkipped_NotFatal()
+    {
+        var key = HistoryCipher.GenerateKey();
+        var store = new ChatHistoryStore(DatabasePath, HistoryCipher.FromSetting(key));
+        await store.InitializeAsync(CancellationToken.None);
+        await store.SaveExchangeAsync(1, "q", null, "a", DateTimeOffset.UtcNow, 10, CancellationToken.None);
+
+        SqliteConnection.ClearAllPools();
+        await using (var connection = new SqliteConnection($"Data Source={DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var damage = connection.CreateCommand();
+            damage.CommandText = "UPDATE chat_messages SET content = $forged WHERE role = 'User';";
+            damage.Parameters.AddWithValue("$forged", ForgedCiphertext);
+            await damage.ExecuteNonQueryAsync();
+        }
+
+        var history = await store.GetRecentMessagesAsync(1, 10, CancellationToken.None);
+
+        Assert.Equal(["a"], history.Select(m => m.Content));
+    }
+
     [Fact]
     public void Constructor_DoesNotTouchTheDisk()
     {

@@ -5,7 +5,8 @@ namespace TelegramGeminiBot.Storage;
 
 /// <summary>
 /// SQLite chat history. With a <see cref="HistoryCipher"/>, message text and sender names are stored
-/// encrypted; chat ID, role and time stay readable because queries need them.
+/// encrypted; chat ID, role and time stay readable because queries need them. The <c>encrypted</c>
+/// column, not the stored text, says which rows are ciphertext.
 /// </summary>
 public sealed class ChatHistoryStore
 {
@@ -52,7 +53,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     created_utc TEXT NOT NULL,
-    sender TEXT NULL
+    sender TEXT NULL,
+    encrypted INTEGER NOT NULL DEFAULT 0
 );
 -- Queries filter by chat and order by id; the older (chat_id, created_utc) index was never used.
 DROP INDEX IF EXISTS idx_chat_messages_chat_id_created_utc;
@@ -61,54 +63,55 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id
 
         await command.ExecuteNonQueryAsync(cancellationToken);
 
-        // Databases created by 0.2.x and earlier have no sender column. Adding a nullable column keeps
-        // existing rows and stays readable by older versions of the bot.
-        var columns = connection.CreateCommand();
-        columns.CommandText = "SELECT COUNT(*) FROM pragma_table_info('chat_messages') WHERE name = 'sender';";
-        if (Convert.ToInt64(await columns.ExecuteScalarAsync(cancellationToken)) == 0)
-        {
-            var alter = connection.CreateCommand();
-            alter.CommandText = "ALTER TABLE chat_messages ADD COLUMN sender TEXT NULL;";
-            await alter.ExecuteNonQueryAsync(cancellationToken);
-        }
+        // Databases created by 0.2.x and earlier lack these columns. Adding them in place keeps existing
+        // rows. Whether a row is encrypted is recorded in its own column, never guessed from the text,
+        // so a user message that looks like ciphertext cannot be mistaken for it.
+        await AddColumnIfMissingAsync(connection, "sender", "TEXT NULL", cancellationToken);
+        await AddColumnIfMissingAsync(connection, "encrypted", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
 
         await CheckKeyAsync(connection, cancellationToken);
         return _cipher is null ? 0 : await EncryptPlaintextRowsAsync(connection, cancellationToken);
     }
 
+    private static async Task AddColumnIfMissingAsync(SqliteConnection connection, string name, string definition, CancellationToken cancellationToken)
+    {
+        var columns = connection.CreateCommand();
+        columns.CommandText = "SELECT COUNT(*) FROM pragma_table_info('chat_messages') WHERE name = $name;";
+        columns.Parameters.AddWithValue("$name", name);
+        if (Convert.ToInt64(await columns.ExecuteScalarAsync(cancellationToken)) == 0)
+        {
+            var alter = connection.CreateCommand();
+            alter.CommandText = $"ALTER TABLE chat_messages ADD COLUMN {name} {definition};";
+            await alter.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
     private async Task CheckKeyAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
         var sample = connection.CreateCommand();
-        sample.CommandText = $"SELECT chat_id, content FROM chat_messages WHERE content LIKE '{HistoryCipher.Prefix}%' ORDER BY id DESC LIMIT 20;";
+        sample.CommandText = "SELECT chat_id, content FROM chat_messages WHERE encrypted = 1 ORDER BY id DESC LIMIT 1;";
         await using var reader = await sample.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        if (!await reader.ReadAsync(cancellationToken))
         {
-            var chatId = reader.GetInt64(0);
-            var content = reader.GetString(1);
-            if (!HistoryCipher.IsEncrypted(content))
-            {
-                continue; // A plain message that happens to start with the prefix.
-            }
-
-            if (_cipher is null)
-            {
-                throw new InvalidOperationException(
-                    $"The chat history in '{_databasePath}' is encrypted, but ChatHistory:EncryptionKey is not set. " +
-                    "Set the key that encrypted it, or delete the database file to start with an empty history.");
-            }
-
-            try
-            {
-                _cipher.Decrypt(content, chatId);
-            }
-            catch (CryptographicException)
-            {
-                throw new InvalidOperationException(
-                    $"ChatHistory:EncryptionKey does not match the key that encrypted '{_databasePath}'. " +
-                    "Restore the original key, or delete the database file to start with an empty history.");
-            }
-
             return;
+        }
+
+        if (_cipher is null)
+        {
+            throw new InvalidOperationException(
+                $"The chat history in '{_databasePath}' is encrypted, but ChatHistory:EncryptionKey is not set. " +
+                "Set the key that encrypted it, or delete the database file to start with an empty history.");
+        }
+
+        try
+        {
+            _cipher.Decrypt(reader.GetString(1), reader.GetInt64(0));
+        }
+        catch (CryptographicException)
+        {
+            throw new InvalidOperationException(
+                $"ChatHistory:EncryptionKey does not match the key that encrypted '{_databasePath}'. " +
+                "Restore the original key, or delete the database file to start with an empty history.");
         }
     }
 
@@ -116,17 +119,12 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id
     {
         var rows = new List<(long Id, long ChatId, string Content, string? Sender)>();
         var select = connection.CreateCommand();
-        select.CommandText = "SELECT id, chat_id, content, sender FROM chat_messages;";
+        select.CommandText = "SELECT id, chat_id, content, sender FROM chat_messages WHERE encrypted = 0;";
         await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
         {
             while (await reader.ReadAsync(cancellationToken))
             {
-                var content = reader.GetString(2);
-                var sender = reader.IsDBNull(3) ? null : reader.GetString(3);
-                if (!HistoryCipher.IsEncrypted(content) || (sender is not null && !HistoryCipher.IsEncrypted(sender)))
-                {
-                    rows.Add((reader.GetInt64(0), reader.GetInt64(1), content, sender));
-                }
+                rows.Add((reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3)));
             }
         }
 
@@ -140,12 +138,10 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id
         {
             var update = connection.CreateCommand();
             update.Transaction = transaction;
-            update.CommandText = "UPDATE chat_messages SET content = $content, sender = $sender WHERE id = $id;";
+            update.CommandText = "UPDATE chat_messages SET content = $content, sender = $sender, encrypted = 1 WHERE id = $id;";
             update.Parameters.AddWithValue("$id", row.Id);
-            update.Parameters.AddWithValue("$content", HistoryCipher.IsEncrypted(row.Content) ? row.Content : _cipher!.Encrypt(row.Content, row.ChatId));
-            update.Parameters.AddWithValue("$sender", row.Sender is null
-                ? DBNull.Value
-                : (object)(HistoryCipher.IsEncrypted(row.Sender) ? row.Sender : _cipher!.Encrypt(row.Sender, row.ChatId)));
+            update.Parameters.AddWithValue("$content", _cipher!.Encrypt(row.Content, row.ChatId));
+            update.Parameters.AddWithValue("$sender", row.Sender is null ? DBNull.Value : (object)_cipher.Encrypt(row.Sender, row.ChatId));
             await update.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -193,7 +189,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id
 
         var command = connection.CreateCommand();
         command.CommandText = @"
-SELECT role, content, created_utc, sender
+SELECT role, content, created_utc, sender, encrypted
 FROM chat_messages
 WHERE chat_id = $chatId
 ORDER BY id DESC
@@ -205,12 +201,22 @@ LIMIT $limit;";
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            var role = reader.GetString(0);
-            var content = Decode(reader.GetString(1), chatId);
-            var createdUtcRaw = reader.GetString(2);
-            var createdUtc = DateTimeOffset.Parse(createdUtcRaw, null, System.Globalization.DateTimeStyles.RoundtripKind);
-            var sender = reader.IsDBNull(3) ? null : Decode(reader.GetString(3), chatId);
-            results.Add(new ChatMessage(role, content, createdUtc, sender));
+            var encrypted = reader.GetInt64(4) != 0;
+            string content;
+            string? sender;
+            try
+            {
+                content = Decode(reader.GetString(1), encrypted, chatId);
+                sender = reader.IsDBNull(3) ? null : Decode(reader.GetString(3), encrypted, chatId);
+            }
+            catch (CryptographicException)
+            {
+                // A damaged or tampered row costs that one message of context, not the whole chat.
+                continue;
+            }
+
+            var createdUtc = DateTimeOffset.Parse(reader.GetString(2), null, System.Globalization.DateTimeStyles.RoundtripKind);
+            results.Add(new ChatMessage(reader.GetString(0), content, createdUtc, sender));
         }
 
         results.Reverse();
@@ -244,15 +250,16 @@ LIMIT $limit;";
 
     private string Encode(string value, long chatId) => _cipher is null ? value : _cipher.Encrypt(value, chatId);
 
-    private string Decode(string stored, long chatId)
+    private string Decode(string stored, bool encrypted, long chatId)
     {
-        if (!HistoryCipher.IsEncrypted(stored))
+        if (!encrypted)
         {
             return stored;
         }
 
+        // InitializeAsync refuses to start without a key when encrypted rows exist.
         return _cipher is null
-            ? throw new InvalidOperationException("The chat history is encrypted, but ChatHistory:EncryptionKey is not set.")
+            ? throw new CryptographicException("Encrypted row but no key configured.")
             : _cipher.Decrypt(stored, chatId);
     }
 
@@ -260,7 +267,8 @@ LIMIT $limit;";
     {
         var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "INSERT INTO chat_messages (chat_id, role, content, created_utc, sender) VALUES ($chatId, $role, $content, $createdUtc, $sender);";
+        command.CommandText = "INSERT INTO chat_messages (chat_id, role, content, created_utc, sender, encrypted) VALUES ($chatId, $role, $content, $createdUtc, $sender, $encrypted);";
+        command.Parameters.AddWithValue("$encrypted", _cipher is null ? 0 : 1);
         command.Parameters.AddWithValue("$chatId", chatId);
         command.Parameters.AddWithValue("$role", role);
         command.Parameters.AddWithValue("$content", Encode(content, chatId));
