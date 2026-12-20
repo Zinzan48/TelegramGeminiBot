@@ -46,7 +46,18 @@ public sealed class Worker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await _historyStore.InitializeAsync(stoppingToken);
+        if (_historyOptions.Enabled)
+        {
+            var encrypted = await _historyStore.InitializeAsync(stoppingToken);
+            if (encrypted > 0)
+            {
+                _logger.LogInformation("Encrypted {Count} chat history rows stored before EncryptionKey was set.", encrypted);
+            }
+        }
+        else
+        {
+            _logger.LogInformation("Chat history is off (ChatHistory:Enabled=false): nothing is stored and every message is answered on its own.");
+        }
 
         var me = await _botClient.GetMe(stoppingToken);
         _botUsername = NormalizeUsername(_botOptions.Username, me.Username);
@@ -240,7 +251,9 @@ public sealed class Worker : BackgroundService
         {
             using var gate = await _chatQueue.AcquireAsync(chatId, cancellationToken);
 
-            var history = await _historyStore.GetRecentMessagesAsync(chatId, _historyOptions.MaxMessages, cancellationToken);
+            var history = _historyOptions.Enabled
+                ? await _historyStore.GetRecentMessagesAsync(chatId, _historyOptions.MaxMessages, cancellationToken)
+                : [];
             var prompt = PromptBuilder.BuildPrompt(text, history, sender);
 
             try
@@ -268,6 +281,11 @@ public sealed class Worker : BackgroundService
             // Save the exchange only after Telegram accepted the reply. Holding the chat lock until
             // then keeps a concurrent /reset from being undone by this save.
             await ReplyFormattedAsync(message, response, cancellationToken);
+            if (!_historyOptions.Enabled)
+            {
+                return;
+            }
+
             await _historyStore.SaveExchangeAsync(chatId, text, sender, response, DateTimeOffset.UtcNow, _historyOptions.MaxMessages, cancellationToken);
         }
         finally
@@ -278,6 +296,12 @@ public sealed class Worker : BackgroundService
 
     private async Task HandleResetAsync(Message message, CancellationToken cancellationToken)
     {
+        if (!_historyOptions.Enabled)
+        {
+            await ReplyAsync(message, "Chat history is turned off, so there is nothing to clear.", cancellationToken);
+            return;
+        }
+
         if (!await IsAllowedToResetAsync(message, cancellationToken))
         {
             await ReplyAsync(message, "Only group admins can clear the history.", cancellationToken);

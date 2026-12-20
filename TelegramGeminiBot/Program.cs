@@ -60,7 +60,9 @@ builder.Services.AddSingleton<ITelegramBotClient>(sp =>
 builder.Services.AddSingleton(sp =>
 {
     var options = sp.GetRequiredService<IOptions<ChatHistoryOptions>>().Value;
-    return new ChatHistoryStore(Path.GetFullPath(options.DatabasePath, builder.Environment.ContentRootPath));
+    return new ChatHistoryStore(
+        Path.GetFullPath(options.DatabasePath, builder.Environment.ContentRootPath),
+        HistoryCipher.FromSetting(options.EncryptionKey));
 });
 
 builder.Services.AddSingleton(TimeProvider.System);

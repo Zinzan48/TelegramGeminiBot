@@ -1,24 +1,27 @@
+using System.Security.Cryptography;
 using Microsoft.Data.Sqlite;
 
 namespace TelegramGeminiBot.Storage;
 
+/// <summary>
+/// SQLite chat history. With a <see cref="HistoryCipher"/>, message text and sender names are stored
+/// encrypted; chat ID, role and time stay readable because queries need them.
+/// </summary>
 public sealed class ChatHistoryStore
 {
+    private readonly string _databasePath;
     private readonly string _connectionString;
+    private readonly HistoryCipher? _cipher;
 
-    public ChatHistoryStore(string databasePath)
+    public ChatHistoryStore(string databasePath, HistoryCipher? cipher = null)
     {
         if (string.IsNullOrWhiteSpace(databasePath))
         {
             throw new ArgumentException("Database path is required.", nameof(databasePath));
         }
 
-        var directory = Path.GetDirectoryName(databasePath);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
+        _databasePath = databasePath;
+        _cipher = cipher;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
@@ -26,8 +29,18 @@ public sealed class ChatHistoryStore
         }.ToString();
     }
 
-    public async Task InitializeAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Creates or upgrades the database. With a key, checks that it opens the existing encrypted rows
+    /// and encrypts any plaintext rows left from before; returns how many rows it encrypted.
+    /// </summary>
+    public async Task<int> InitializeAsync(CancellationToken cancellationToken)
     {
+        var directory = Path.GetDirectoryName(_databasePath);
+        if (!string.IsNullOrWhiteSpace(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
@@ -58,6 +71,86 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id_id
             alter.CommandText = "ALTER TABLE chat_messages ADD COLUMN sender TEXT NULL;";
             await alter.ExecuteNonQueryAsync(cancellationToken);
         }
+
+        await CheckKeyAsync(connection, cancellationToken);
+        return _cipher is null ? 0 : await EncryptPlaintextRowsAsync(connection, cancellationToken);
+    }
+
+    private async Task CheckKeyAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        var sample = connection.CreateCommand();
+        sample.CommandText = $"SELECT chat_id, content FROM chat_messages WHERE content LIKE '{HistoryCipher.Prefix}%' ORDER BY id DESC LIMIT 20;";
+        await using var reader = await sample.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var chatId = reader.GetInt64(0);
+            var content = reader.GetString(1);
+            if (!HistoryCipher.IsEncrypted(content))
+            {
+                continue; // A plain message that happens to start with the prefix.
+            }
+
+            if (_cipher is null)
+            {
+                throw new InvalidOperationException(
+                    $"The chat history in '{_databasePath}' is encrypted, but ChatHistory:EncryptionKey is not set. " +
+                    "Set the key that encrypted it, or delete the database file to start with an empty history.");
+            }
+
+            try
+            {
+                _cipher.Decrypt(content, chatId);
+            }
+            catch (CryptographicException)
+            {
+                throw new InvalidOperationException(
+                    $"ChatHistory:EncryptionKey does not match the key that encrypted '{_databasePath}'. " +
+                    "Restore the original key, or delete the database file to start with an empty history.");
+            }
+
+            return;
+        }
+    }
+
+    private async Task<int> EncryptPlaintextRowsAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        var rows = new List<(long Id, long ChatId, string Content, string? Sender)>();
+        var select = connection.CreateCommand();
+        select.CommandText = "SELECT id, chat_id, content, sender FROM chat_messages;";
+        await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var content = reader.GetString(2);
+                var sender = reader.IsDBNull(3) ? null : reader.GetString(3);
+                if (!HistoryCipher.IsEncrypted(content) || (sender is not null && !HistoryCipher.IsEncrypted(sender)))
+                {
+                    rows.Add((reader.GetInt64(0), reader.GetInt64(1), content, sender));
+                }
+            }
+        }
+
+        if (rows.Count == 0)
+        {
+            return 0;
+        }
+
+        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        foreach (var row in rows)
+        {
+            var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE chat_messages SET content = $content, sender = $sender WHERE id = $id;";
+            update.Parameters.AddWithValue("$id", row.Id);
+            update.Parameters.AddWithValue("$content", HistoryCipher.IsEncrypted(row.Content) ? row.Content : _cipher!.Encrypt(row.Content, row.ChatId));
+            update.Parameters.AddWithValue("$sender", row.Sender is null
+                ? DBNull.Value
+                : (object)(HistoryCipher.IsEncrypted(row.Sender) ? row.Sender : _cipher!.Encrypt(row.Sender, row.ChatId)));
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return rows.Count;
     }
 
     /// <summary>
@@ -113,10 +206,10 @@ LIMIT $limit;";
         while (await reader.ReadAsync(cancellationToken))
         {
             var role = reader.GetString(0);
-            var content = reader.GetString(1);
+            var content = Decode(reader.GetString(1), chatId);
             var createdUtcRaw = reader.GetString(2);
             var createdUtc = DateTimeOffset.Parse(createdUtcRaw, null, System.Globalization.DateTimeStyles.RoundtripKind);
-            var sender = reader.IsDBNull(3) ? null : reader.GetString(3);
+            var sender = reader.IsDBNull(3) ? null : Decode(reader.GetString(3), chatId);
             results.Add(new ChatMessage(role, content, createdUtc, sender));
         }
 
@@ -149,16 +242,30 @@ LIMIT $limit;";
         await TrimAsync(connection, null, chatId, keepLast, cancellationToken);
     }
 
-    private static async Task InsertAsync(SqliteConnection connection, SqliteTransaction? transaction, long chatId, string role, string content, string? sender, DateTimeOffset createdUtc, CancellationToken cancellationToken)
+    private string Encode(string value, long chatId) => _cipher is null ? value : _cipher.Encrypt(value, chatId);
+
+    private string Decode(string stored, long chatId)
+    {
+        if (!HistoryCipher.IsEncrypted(stored))
+        {
+            return stored;
+        }
+
+        return _cipher is null
+            ? throw new InvalidOperationException("The chat history is encrypted, but ChatHistory:EncryptionKey is not set.")
+            : _cipher.Decrypt(stored, chatId);
+    }
+
+    private async Task InsertAsync(SqliteConnection connection, SqliteTransaction? transaction, long chatId, string role, string content, string? sender, DateTimeOffset createdUtc, CancellationToken cancellationToken)
     {
         var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "INSERT INTO chat_messages (chat_id, role, content, created_utc, sender) VALUES ($chatId, $role, $content, $createdUtc, $sender);";
         command.Parameters.AddWithValue("$chatId", chatId);
         command.Parameters.AddWithValue("$role", role);
-        command.Parameters.AddWithValue("$content", content);
+        command.Parameters.AddWithValue("$content", Encode(content, chatId));
         command.Parameters.AddWithValue("$createdUtc", createdUtc.UtcDateTime.ToString("O"));
-        command.Parameters.AddWithValue("$sender", (object?)sender ?? DBNull.Value);
+        command.Parameters.AddWithValue("$sender", sender is null ? DBNull.Value : (object)Encode(sender, chatId));
 
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
