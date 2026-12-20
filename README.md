@@ -130,6 +130,16 @@ export GeminiProfiles__0__GeminiApiKey="<your-gemini-api-key>"
 export DOTNET_ENVIRONMENT=Production
 ```
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/help` (also `/start`) | Shows how to use the bot. |
+| `/reset` | Clears this chat's history. In groups, only admins can use it. |
+
+In groups, the bot quotes the message it answers and tells the AI each sender's first name. Replies use Telegram
+formatting; if Telegram rejects it, the reply is sent as plain text.
+
 ## Configuration
 
 All settings live in `TelegramGeminiBot/appsettings.json`. That file is a template, so do not put secrets in it.
@@ -160,6 +170,7 @@ All settings live in `TelegramGeminiBot/appsettings.json`. That file is a templa
 | `WorkingDirectory` | `./gemini-workspace` | Where the CLI runs. Must not contain the bot's own files. |
 | `CliHome` | `./agy-home` for agy, unset for Gemini CLI | Separate state folder, so the bot does not use your personal CLI configuration, memory, MCP servers or history. `none` turns it off. agy's account sign-in is kept in the OS keyring and keeps working. |
 | `PolicyPath` | per backend | Deny-all tool policy (`--policy` for Gemini CLI, `--settings` for agy). `none` disables it (not recommended). |
+| `OutputFormat` | `text` | Gemini CLI only. `text` or `json` (the bot reads the `response` field). Other values stop the bot at startup. |
 | `PromptTimeoutSeconds` | `120` | The CLI is killed after this long. |
 | `MaxConcurrentProcesses` | `2` | CLI processes at once across all chats. Always 1 for agy account sign-in. |
 
@@ -176,7 +187,7 @@ Whatever Telegram users type becomes input to an AI agent on your machine. By de
 allow-listed chats, the CLI gets no tools, it runs in its own working directory and each user is rate limited.
 [SECURITY.md](SECURITY.md) has the threat model and explains how to report a vulnerability.
 
-Everyone in a group chat shares that group's conversation history.
+Everyone in a group chat shares that group's conversation history, stored with each sender's first name.
 
 ## Development
 

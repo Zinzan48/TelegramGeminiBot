@@ -4,6 +4,32 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). While the version is 0.x, the configuration format may still change.
 
+## [Unreleased]
+
+### Added
+
+- `/help` (also `/start`) explains how to use the bot. `/reset` clears the chat's history; in groups only admins
+  can use it. Both appear in Telegram's command menu.
+- A "typing…" status is shown while a message waits for its turn and while the CLI runs.
+- In groups, the reply quotes the message it answers.
+- Replies are rendered with Telegram formatting (bold, italic, strikethrough, inline code, code blocks, links).
+  A code block split across messages is closed and reopened. If Telegram rejects the formatting, that part is
+  sent as plain text.
+- `OutputFormat: json` is supported for Gemini CLI: the bot reads the `response` field.
+
+### Changed
+
+- The prompt wraps every turn in a `<message>` element written by the bot, with a short instruction block.
+  A user can no longer fake an earlier assistant reply by typing `Assistant:` in a message.
+- Group messages are stored with the sender's first name (new nullable `sender` column; existing databases are
+  upgraded in place), so the AI can tell group members apart.
+- The rate-limit notice is sent once per minute instead of once per blocked message.
+- Polling errors back off from 2 to 60 seconds. A 409 Conflict (another instance using the same token) is logged
+  once as Critical instead of every 2 seconds.
+- A question and its answer are saved in one transaction. The history index now matches the queries.
+- Unsupported `OutputFormat` values such as `stream-json` stop the bot at startup and are reported by `doctor`.
+  Before, the raw output was sent to the chat.
+
 ## [0.2.1] - 2026-11-15
 
 Dependency updates only. Configuration and behavior are the same as 0.2.0.

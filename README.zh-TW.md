@@ -117,6 +117,16 @@ $env:GeminiProfiles__0__GeminiApiKey = "<你的 Gemini API key>"
 $env:DOTNET_ENVIRONMENT = "Production"
 ```
 
+## 指令
+
+| 指令 | 用途 |
+|---|---|
+| `/help`（`/start` 也可以） | 顯示使用方式。 |
+| `/reset` | 清除這個聊天室的對話紀錄。群組裡只有管理員能用。 |
+
+在群組裡，bot 會引用它回覆的那則訊息，也會告訴 AI 每則訊息是誰傳的（只用名字）。回覆會套用 Telegram 的格式；
+Telegram 不接受時改送純文字。
+
 ## 設定
 
 設定都在 `TelegramGeminiBot/appsettings.json`，每個欄位的說明見[英文 README 的 Configuration 表格](README.md#configuration)。
@@ -128,13 +138,14 @@ $env:DOTNET_ENVIRONMENT = "Production"
   設成 `none` 則關掉。底層做法是：Gemini CLI 設 `GEMINI_CLI_HOME`，agy 設 `USERPROFILE`／`HOME`。
 - `PolicyPath` 預設擋掉所有工具，模型只能回文字。Gemini CLI 用 `--policy` 帶入，agy 用 `--settings`。
 - `WorkingDirectory` 不能指到放 bot 自己檔案的資料夾，啟動時會檢查。
+- `OutputFormat` 只對 Gemini CLI 有效，可以設 `text` 或 `json`。其他值（例如 `stream-json`）啟動時就會被擋下。
 
 ## 安全性
 
 Telegram 上任何人打的字，最後都會變成你機器上 AI agent 的輸入。所以預設只回白名單裡的聊天室，CLI 拿不到任何工具，
 在獨立的工作目錄執行，每個人也有次數限制。威脅模型和回報方式寫在 [SECURITY.md](SECURITY.md)。
 
-群組裡的成員共用同一份對話紀錄。
+群組裡的成員共用同一份對話紀錄，每則訊息會連同傳送者的名字一起存下來。
 
 ## 開發
 
