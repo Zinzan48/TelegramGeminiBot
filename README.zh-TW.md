@@ -23,12 +23,54 @@
 
 ### 條款
 
-Gemini CLI 的個人 Google 登入在 2026-06-18 停了
+架這個 bot，就代表你同意它用到的每個服務的條款。以下是 2026-12-20 讀過的版本整理，不是法律意見，
+條款也可能改，部署前請自己再看一次。條文引用維持英文原文，完整說明見[英文 README 的 Terms](README.md#terms)。
+
+**bot 怎麼呼叫 CLI**：bot 直接啟動官方的 `gemini` 或 `agy`，完全不碰它們的登入憑證，兩家都允許這種用法。
+
+- [Antigravity 條款](https://antigravity.google/terms/)第 6 條允許 "using the Antigravity CLI in headless mode"、
+  "wrapping it with a third-party user interface"。同一條禁止：在官方 runtime 以外使用 OAuth token、把 agy 當成
+  "a raw model proxy for an external agent loop"，以及 "sharing, pooling, or reselling individual entitlements across multiple users"。
+- [Gemini CLI 的條款頁](https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md)寫明，
+  用第三方軟體拿 CLI 的 OAuth 登入去連背後的服務違反 Google 條款。適用哪份條款看登入方式，用 API key 就適用 Gemini API 條款。
+
+**誰可以用你的 bot**
+
+| 情境 | 條款怎麼說 |
+|---|---|
+| agy 帳號登入，只有你用 | 可以。 |
+| agy 帳號登入，給別人用 | 不行（Antigravity 第 6(c) 條）。`AllowedChatIds` 不是剛好一個私聊，bot 就不會啟動。 |
+| agy 搭配 Gemini API key 給多人用 | Antigravity 條款沒寫 6(c) 是否涵蓋 API key，下面的 Gemini API 條款照樣適用。 |
+| 用 Gemini API key（兩種後端皆同） | [Gemini API 條款](https://ai.google.dev/gemini-api/terms)（2026-03-23 生效）：你要滿 18 歲；應用程式不能 "directed towards or is likely to be accessed by individuals under the age of 18"；用途限 "professional or business purposes, not for consumer use"。 |
+| 免費的 Gemini API key | Google 會用提示詞改善產品，也可能有人工審閱；條款要求 "Do not submit sensitive, confidential, or personal information"。群組訊息會帶成員名字，給別人用請改用付費 key。 |
+| 使用者在歐洲經濟區、英國、瑞士 | 只能提供付費服務給他們。 |
+
+Gemini API 的[可用地區](https://ai.google.dev/gemini-api/docs/available-regions)包含台灣、歐洲經濟區、英國、瑞士，
+不含中國大陸和香港。Gemini CLI 的個人 Google 登入在 2026-06-18 停了
 （[官方公告](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)）。
 
-Antigravity 這邊，我們的判斷依據是一則[論壇回覆](https://discuss.ai.google.dev/t/terms-clarification-personal-antigravity-cli-integration-with-a-multi-ai-orchestrator/187536)，
-不是條款原文：自己寫程式去呼叫官方 `agy` 可以，讓別人用你的帳號就算帳號共用。所以帳號登入模式下，
-`AllowedChatIds` 一定要剛好一個私聊，bot 才會啟動。要給別人用就改用 API key。部署前請自己再看一次最新條款。
+**Telegram 的要求**：[Bot 開發者條款](https://telegram.org/tos/bot-developers)第 4 節規定每個 bot 都要有隱私權政策，
+並在 @BotFather 設定。預設的 [Standard Bot Privacy Policy](https://telegram.org/privacy-tpa) 不允許未經使用者授權就把資料
+分享給第三方（6.2），而這個 bot 會把訊息送給 Google，所以要發布自己的政策，可以從
+[PRIVACY.template.md](PRIVACY.template.md) 改起。條款還要求使用者資料 "encrypted at rest and stored separately from its encryption key"（4.4a）、
+使用者要求時刪除（4.2），以及取得使用者 "explicit, active and revocable consent"（4.3）。bot 用
+`ChatHistory:EncryptionKey` 和 `/reset` 處理前兩項，`/help` 和 `/privacy` 會告訴使用者訊息送去哪裡；這樣算不算 4.3 的同意，
+要你自己判斷。
+
+**Google APIs 條款**：[Google APIs Terms of Service](https://developers.google.com/terms) 也要求提供隱私權政策，寫明與 Google
+分享了什麼（3d），並禁止把憑證寫進開源程式碼（4b）、暗示 Google 背書（6c）。
+
+專案名稱用了 "Gemini"，但我們找不到 Google 目前的品牌使用規範：試過的商標規範頁面都已搬走或不存在。
+
+## 免責聲明
+
+TelegramGeminiBot 是獨立的非官方專案，與 Google、Telegram 沒有任何關聯，也沒有獲得贊助或背書。Gemini 和 Antigravity
+是 Google LLC 的商標，Telegram 是 Telegram Group Inc. 的商標，名稱只用來說明這個軟體連接的服務。
+
+架設 bot 的人要自己負責遵守上面的條款、決定讓誰使用，並為 AI 透過 bot 說的話負責。Antigravity 條款第 4 條也把 AI agent
+的行為責任放在使用者身上。AI 的回答可能有錯或冒犯人，不能拿來當醫療、法律、財務或其他專業建議。
+
+本軟體依 [MIT 授權](LICENSE)「按原樣」提供，不附任何保證。
 
 ### 測過什麼
 
@@ -123,6 +165,7 @@ $env:DOTNET_ENVIRONMENT = "Production"
 |---|---|
 | `/help`（`/start` 也可以） | 顯示使用方式。 |
 | `/reset` | 清除這個聊天室的對話紀錄。群組裡只有管理員能用。 |
+| `/privacy` | 說明訊息會送去哪裡，並附上你的隱私權政策連結（`PrivacyPolicyUrl`）。 |
 
 在群組裡，bot 會引用它回覆的那則訊息，也會告訴 AI 每則訊息是誰傳的（只用名字）。回覆會套用 Telegram 的格式；
 Telegram 不接受時改送純文字。
@@ -139,13 +182,25 @@ Telegram 不接受時改送純文字。
 - `PolicyPath` 預設擋掉所有工具，模型只能回文字。Gemini CLI 用 `--policy` 帶入，agy 用 `--settings`。
 - `WorkingDirectory` 不能指到放 bot 自己檔案的資料夾，啟動時會檢查。
 - `OutputFormat` 只對 Gemini CLI 有效，可以設 `text` 或 `json`。其他值（例如 `stream-json`）啟動時就會被擋下。
+- `ChatHistory:EncryptionKey` 是 base64 編碼的 32 bytes 金鑰。設了之後，訊息內容和名字會用 AES-256-GCM 加密保存，
+  舊資料也會在啟動時一併加密。`doctor` 會產生一把新的給你。金鑰要放在 user-secrets 或 `ChatHistory__EncryptionKey`
+  環境變數，不要放進 `appsettings.json`，並另外備份：金鑰遺失，紀錄就讀不回來了。
+- `ChatHistory:Enabled` 設成 `false` 就什麼都不存，每則訊息都不帶前文直接回答。
+- `PrivacyPolicyUrl` 是你發布的隱私權政策網址，`/privacy` 會顯示它。同一個網址也要設定到 @BotFather。
+
+### 開放給別人用之前
+
+1. 設定 `ChatHistory:EncryptionKey`，或把 `ChatHistory:Enabled` 設成 `false`。
+2. 填好 [PRIVACY.template.md](PRIVACY.template.md) 並發布，設定 `PrivacyPolicyUrl`，同一個連結也加到 @BotFather 的 bot 設定裡。
+3. 用付費的 Gemini API key，並在 `AllowedChatIds` 列出要服務的聊天室。
+4. 執行 `doctor`，上面每一項沒做到它都會提醒。
 
 ## 安全性
 
 Telegram 上任何人打的字，最後都會變成你機器上 AI agent 的輸入。所以預設只回白名單裡的聊天室，CLI 拿不到任何工具，
 在獨立的工作目錄執行，每個人也有次數限制。威脅模型和回報方式寫在 [SECURITY.md](SECURITY.md)。
 
-群組裡的成員共用同一份對話紀錄，每則訊息會連同傳送者的名字一起存下來。
+群組裡的成員共用同一份對話紀錄，每則訊息會連同傳送者的名字一起存下來（設了 `EncryptionKey` 就加密保存）。
 
 ## 開發
 

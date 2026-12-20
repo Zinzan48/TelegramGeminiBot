@@ -28,15 +28,65 @@ so the bot remembers the conversation.
 
 ### Terms
 
-Google ended personal sign-in for Gemini CLI on 2026-06-18
-([announcement](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)).
+Running this bot means accepting the terms of every service it uses. We read the ones below on 2026-12-20.
+This is our summary, not legal advice, and the terms can change, so check them before you deploy.
 
-For Antigravity, our reading comes from a
-[forum answer](https://discuss.ai.google.dev/t/terms-clarification-personal-antigravity-cli-integration-with-a-multi-ai-orchestrator/187536),
-not from the terms themselves: running the official `agy` from your own scripts is allowed, and letting anyone
-else use your account counts as account sharing. So in account mode the bot will not start unless
-`AllowedChatIds` holds exactly one private chat. Use an API key if other people need the bot, and check the
-current terms before you deploy.
+**How the bot calls the CLI.** The bot starts the official `gemini` or `agy` program and never touches its
+credentials. Both vendors allow this.
+
+- [Antigravity terms](https://antigravity.google/terms/), clause 6, allow "using the Antigravity CLI in headless
+  mode" and "wrapping it with a third-party user interface". The same clause forbids using OAuth tokens outside
+  the official runtime, turning agy into "a raw model proxy for an external agent loop", and "sharing, pooling,
+  or reselling individual entitlements across multiple users".
+- [Gemini CLI's terms page](https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md)
+  says that reaching the services behind Gemini CLI with third-party software that uses the CLI's OAuth sign-in
+  violates Google's terms. Which terms apply depends on how you sign in; with an API key, the Gemini API terms
+  apply.
+
+**Who may use your bot.**
+
+| Setup | What the terms say |
+|---|---|
+| agy with your account, only you | Allowed. |
+| agy with your account, other people | Not allowed (Antigravity clause 6(c)). The bot refuses to start unless `AllowedChatIds` holds exactly one private chat. |
+| agy with a Gemini API key, several people | The Antigravity terms do not say whether clause 6(c) covers API keys. The Gemini API terms below apply. |
+| A Gemini API key (either backend) | [Gemini API terms](https://ai.google.dev/gemini-api/terms) (effective 2026-03-23): you must be 18 or older; the app must not be "directed towards or is likely to be accessed by individuals under the age of 18"; the API is for "professional or business purposes, not for consumer use". |
+| Free Gemini API key | Google uses prompts to improve its products and human reviewers may read them; the terms say "Do not submit sensitive, confidential, or personal information". Group messages include members' names, so use a paid key when other people use the bot. |
+| Users in the EEA, the UK or Switzerland | Only paid services may be offered to them. |
+
+The Gemini API is [available](https://ai.google.dev/gemini-api/docs/available-regions) in Taiwan, the EEA, the
+UK and Switzerland, and not in mainland China or Hong Kong. Google ended personal sign-in for Gemini CLI on
+2026-06-18 ([announcement](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)).
+
+**What Telegram requires.** The [bot developer terms](https://telegram.org/tos/bot-developers) say every bot
+needs a privacy policy that is set up in @BotFather (section 4). Telegram's default
+[Standard Bot Privacy Policy](https://telegram.org/privacy-tpa) does not allow sharing user data with third
+parties unless the user authorizes it (6.2), and this bot sends messages to Google, so publish your own policy.
+[PRIVACY.template.md](PRIVACY.template.md) is a starting point. The terms also require user data to be
+"encrypted at rest and stored separately from its encryption key" (4.4a), deleted on request (4.2), and used
+only with the user's "explicit, active and revocable consent" (4.3). The bot covers the first two with
+`ChatHistory:EncryptionKey` and `/reset`, and tells users where their messages go in `/help` and `/privacy`.
+Whether that counts as consent under 4.3 is up to you to judge.
+
+**Google APIs terms.** The [Google APIs Terms of Service](https://developers.google.com/terms) also ask for a
+privacy policy that says what you share with Google (3d), and forbid embedding credentials in open-source code
+(4b) or suggesting that Google endorses your app (6c).
+
+We could not find Google's current rules on using "Gemini" in a project name: the trademark guideline pages we
+tried have moved or no longer exist.
+
+## Disclaimer
+
+TelegramGeminiBot is an independent, unofficial project. It is not affiliated with, sponsored by or endorsed by
+Google or Telegram. Gemini and Antigravity are trademarks of Google LLC; Telegram is a trademark of Telegram
+Group Inc. The names only describe what the software connects to.
+
+Whoever runs an instance of the bot is responsible for following the terms above, for the people they let use
+it, and for what the AI says through it. The Antigravity terms (clause 4) put responsibility for an AI agent's
+actions on its user. AI answers can be wrong or offensive; do not rely on them for medical, legal, financial or
+other professional advice.
+
+The software is provided "as is", without warranty of any kind, under the [MIT License](LICENSE).
 
 ### What has been tested
 
@@ -136,6 +186,7 @@ export DOTNET_ENVIRONMENT=Production
 |---|---|
 | `/help` (also `/start`) | Shows how to use the bot. |
 | `/reset` | Clears this chat's history. In groups, only admins can use it. |
+| `/privacy` | Says where messages go and links your privacy policy (`PrivacyPolicyUrl`). |
 
 In groups, the bot quotes the message it answers and tells the AI each sender's first name. Replies use Telegram
 formatting; if Telegram rejects it, the reply is sent as plain text.
@@ -155,6 +206,7 @@ All settings live in `TelegramGeminiBot/appsettings.json`. That file is a templa
 | `AllowAllChats` | `false` | Answer every chat. Anyone who finds the bot can spend your quota. Not allowed with agy account sign-in. |
 | `GroupMentionRequired` | `true` | In groups, answer only when mentioned or addressed by `/cmd@bot`. |
 | `MaxRequestsPerUserPerMinute` | `10` | Per-user rate limit. `0` disables it. |
+| `PrivacyPolicyUrl` | unset | Your published privacy policy, shown by `/privacy`. Set the same URL in @BotFather. |
 | `AllowedUpdates` | `["Message"]` | Telegram update types to poll. |
 
 ### `GeminiProfiles[]`
@@ -178,8 +230,18 @@ All settings live in `TelegramGeminiBot/appsettings.json`. That file is a templa
 
 | Key | Default | Description |
 |---|---|---|
+| `Enabled` | `true` | `false` stores nothing; every message is answered without earlier context. |
 | `DatabasePath` | `data/chat-history.db` | SQLite file. Ignored by git. |
 | `MaxMessages` | `20` | Messages kept and sent as context per chat. |
+| `EncryptionKey` | unset | Base64 32-byte key. Message text and names are then stored with AES-256-GCM, and existing rows are encrypted at startup. `doctor` prints a new key. Keep it in user-secrets or `ChatHistory__EncryptionKey`, not in `appsettings.json`, and keep a copy: without it the history cannot be read. |
+
+### Before you open the bot to others
+
+1. Set `ChatHistory:EncryptionKey`, or set `ChatHistory:Enabled` to `false`.
+2. Fill in [PRIVACY.template.md](PRIVACY.template.md), publish it, set `PrivacyPolicyUrl`, and add the same link
+   to your bot's settings in @BotFather.
+3. Use a paid Gemini API key, and list the chats you serve in `AllowedChatIds`.
+4. Run `doctor`. It warns about each of these.
 
 ## Security
 
@@ -187,7 +249,8 @@ Whatever Telegram users type becomes input to an AI agent on your machine. By de
 allow-listed chats, the CLI gets no tools, it runs in its own working directory and each user is rate limited.
 [SECURITY.md](SECURITY.md) has the threat model and explains how to report a vulnerability.
 
-Everyone in a group chat shares that group's conversation history, stored with each sender's first name.
+Everyone in a group chat shares that group's conversation history, stored with each sender's first name
+(encrypted when `EncryptionKey` is set).
 
 ## Development
 
