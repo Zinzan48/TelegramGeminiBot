@@ -4,12 +4,19 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/). While the version is 0.x, the configuration format may still change.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-20
+
+Chat experience, stability, and settings for following the Telegram and Google terms. Existing configurations
+keep working. The chat database gains two columns on first start. Before opening the bot to other people, read
+[Before you open the bot to others](https://github.com/Zinzan48/TelegramGeminiBot/blob/v0.3.0/README.md#before-you-open-the-bot-to-others).
+
+This release was checked by the build and 167 unit tests. The tests do not call the real Telegram API or run
+either CLI.
 
 ### Added
 
 - `/help` (also `/start`) explains how to use the bot. `/reset` clears the chat's history; in groups only admins
-  can use it. Both appear in Telegram's command menu.
+  can use it. `/help`, `/reset` and `/privacy` appear in Telegram's command menu (`/reset` only while history is on).
 - A "typing…" status is shown while a message waits for its turn and while the CLI runs.
 - In groups, the reply quotes the message it answers.
 - Replies are rendered with Telegram formatting (bold, italic, strikethrough, inline code, code blocks, links).
@@ -22,7 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   would treat the ciphertext as conversation text. Delete the database first if you must go back.
 - `ChatHistory:Enabled: false` keeps nothing on disk.
 - `/privacy` and `PrivacyPolicyUrl`; `/help` now says that messages go to Google's AI service.
-  [PRIVACY.template.md](PRIVACY.template.md) is a starting point for the privacy policy Telegram requires.
+  [PRIVACY.template.md](https://github.com/Zinzan48/TelegramGeminiBot/blob/v0.3.0/PRIVACY.template.md) is a starting point for the privacy policy Telegram requires.
 - `doctor` and the startup log warn about unencrypted history, a missing privacy policy, and `AllowAllChats`
   with a Gemini API key (the Gemini API terms do not allow consumer use or apps likely used by minors).
 - README: a disclaimer, and a terms section based on the Antigravity, Gemini API, Telegram and Google APIs terms
@@ -40,6 +47,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A question and its answer are saved in one transaction. The history index now matches the queries.
 - Unsupported `OutputFormat` values such as `stream-json` stop the bot at startup and are reported by `doctor`.
   Before, the raw output was sent to the chat.
+- Release zips also contain SECURITY.md and PRIVACY.template.md.
+- Dependencies: Telegram.Bot 22.10.4 → 22.10.5.2; Microsoft.Data.Sqlite, Microsoft.Extensions.Hosting and
+  Microsoft.Extensions.Options.DataAnnotations 10.0.15 → 10.0.16. Test tooling: Microsoft.NET.Test.Sdk
+  18.12.0 → 18.13.0, xunit.runner.visualstudio 4.0.1 → 4.0.2, coverlet.collector 10.1.0 → 10.1.1.
 
 ## [0.2.1] - 2026-11-15
 
@@ -160,6 +171,7 @@ keyring sign-in kept working with the separate `CliHome`.
 First version: forwards Telegram messages to Gemini CLI (personal Google sign-in) and keeps per-chat history in
 SQLite. It stopped working on 2026-06-18, when Google ended that sign-in.
 
+[0.3.0]: https://github.com/Zinzan48/TelegramGeminiBot/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Zinzan48/TelegramGeminiBot/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Zinzan48/TelegramGeminiBot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Zinzan48/TelegramGeminiBot/releases/tag/v0.1.0

@@ -105,7 +105,7 @@ Release 版是用 Production 環境執行，不會讀 user-secrets。token 和 c
 想確認 zip 真的是這個 repo 編譯出來的，可以這樣驗證：
 
 ```bash
-gh attestation verify TelegramGeminiBot-0.2.0-win-x64-self-contained.zip --repo Zinzan48/TelegramGeminiBot
+gh attestation verify TelegramGeminiBot-0.3.0-win-x64-self-contained.zip --repo Zinzan48/TelegramGeminiBot
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
