@@ -58,7 +58,7 @@ jobs:
           -o "staging/${{ steps.meta.outputs.package }}"
 
       - name: Add docs
-        run: cp README.md README.zh-TW.md CHANGELOG.md LICENSE "staging/${{ steps.meta.outputs.package }}/"
+        run: cp README.md README.zh-TW.md CHANGELOG.md LICENSE SECURITY.md PRIVACY.template.md "staging/${{ steps.meta.outputs.package }}/"
 
       # The doctor exits 1 here (no token, no Gemini CLI); the point is that the binary starts,
       # reads appsettings.json from its own folder and prints release-style commands.

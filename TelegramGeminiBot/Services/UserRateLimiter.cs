@@ -2,6 +2,18 @@ using System.Collections.Concurrent;
 
 namespace TelegramGeminiBot.Services;
 
+public enum RateLimitDecision
+{
+    /// <summary>The prompt may go ahead.</summary>
+    Allowed,
+
+    /// <summary>Over the limit, and the user has not been told yet in this window: tell them once.</summary>
+    Limited,
+
+    /// <summary>Over the limit and already told: stay silent so the warning itself does not flood the chat.</summary>
+    AlreadyNotified
+}
+
 /// <summary>
 /// Fixed-window, in-memory limiter keyed by Telegram user ID.
 /// </summary>
@@ -21,12 +33,11 @@ public sealed class UserRateLimiter
         _timeProvider = timeProvider;
     }
 
-    /// <summary>Returns true when the user may send another prompt now.</summary>
-    public bool TryAcquire(long userId)
+    public RateLimitDecision TryAcquire(long userId)
     {
         if (_permitLimit == 0)
         {
-            return true;
+            return RateLimitDecision.Allowed;
         }
 
         var now = _timeProvider.GetUtcNow();
@@ -38,11 +49,18 @@ public sealed class UserRateLimiter
             {
                 window.Start = now;
                 window.Count = 0;
+                window.Notified = false;
             }
 
             if (window.Count >= _permitLimit)
             {
-                return false;
+                if (window.Notified)
+                {
+                    return RateLimitDecision.AlreadyNotified;
+                }
+
+                window.Notified = true;
+                return RateLimitDecision.Limited;
             }
 
             window.Count++;
@@ -53,7 +71,7 @@ public sealed class UserRateLimiter
             PruneExpired(now);
         }
 
-        return true;
+        return RateLimitDecision.Allowed;
     }
 
     private void PruneExpired(DateTimeOffset now)
@@ -71,5 +89,6 @@ public sealed class UserRateLimiter
     {
         public DateTimeOffset Start { get; set; } = start;
         public int Count { get; set; }
+        public bool Notified { get; set; }
     }
 }

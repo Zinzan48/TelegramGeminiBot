@@ -56,6 +56,13 @@ public sealed class GeminiCliRunner : IAiCliRunner, IDisposable
                 TimeSpan.FromSeconds(_options.PromptTimeoutSeconds),
                 cancellationToken);
 
+            // In JSON mode a failure still prints an object with "error", which beats a bare exit code.
+            var jsonOutput = ProfileSetup.IsJsonOutput(_options.OutputFormat);
+            if (jsonOutput && result.StandardOutput.Contains('{'))
+            {
+                return GeminiJsonOutput.ParseResponse(result.StandardOutput);
+            }
+
             if (result.ExitCode != 0)
             {
                 var stderr = result.StandardError.Trim();
@@ -65,9 +72,11 @@ public sealed class GeminiCliRunner : IAiCliRunner, IDisposable
             }
 
             var output = result.StandardOutput.Trim();
-            if (string.IsNullOrWhiteSpace(output))
+            if (jsonOutput || string.IsNullOrWhiteSpace(output))
             {
-                throw new InvalidOperationException("gemini CLI returned empty output.");
+                throw new InvalidOperationException(jsonOutput
+                    ? "gemini CLI did not return a JSON object."
+                    : "gemini CLI returned empty output.");
             }
 
             return output;

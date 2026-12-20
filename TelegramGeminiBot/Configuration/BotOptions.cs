@@ -2,8 +2,23 @@ using System.ComponentModel.DataAnnotations;
 
 namespace TelegramGeminiBot.Configuration;
 
-public class BotOptions
+public class BotOptions : IValidatableObject
 {
+    /// <summary>
+    /// Public URL of the operator's privacy policy, shown by /privacy. Telegram requires every bot to
+    /// have one; also set it in @BotFather. Start from PRIVACY.template.md.
+    /// </summary>
+    public string PrivacyPolicyUrl { get; set; } = string.Empty;
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (!string.IsNullOrWhiteSpace(PrivacyPolicyUrl)
+            && !(Uri.TryCreate(PrivacyPolicyUrl, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)))
+        {
+            yield return new ValidationResult("PrivacyPolicyUrl must be an absolute http(s) URL.", [nameof(PrivacyPolicyUrl)]);
+        }
+    }
+
     /// <summary>
     /// Telegram bot token from @BotFather. Never commit it: supply it through
     /// user-secrets (Development) or the <c>BotProfiles__0__Token</c> environment variable.
