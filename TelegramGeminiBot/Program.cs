@@ -26,9 +26,13 @@ var activeGemini = ProfileSetup.ResolveProfile(geminiProfiles, builder.Configura
 
 ProfileSetup.ApplyGeminiDefaults(activeGemini, builder.Environment.ContentRootPath, AppContext.BaseDirectory, createDirectories: !isDoctor);
 
+var historyOptions = builder.Configuration.GetSection(OptionsRegistration.ChatHistorySection).Get<ChatHistoryOptions>() ?? new ChatHistoryOptions();
+var compliance = new ComplianceSettings(
+    EncryptionKeyInAppSettings: ProfileSetup.IsSetInAppSettings(builder.Configuration, OptionsRegistration.ChatHistorySection + ":EncryptionKey"));
+
 if (isDoctor)
 {
-    return await Doctor.RunAsync(activeBot, activeGemini, doctorInstall, CancellationToken.None);
+    return await Doctor.RunAsync(activeBot, activeGemini, historyOptions, compliance, doctorInstall, CancellationToken.None);
 }
 
 ProfileSetup.ValidateAnnotations(activeBot);
@@ -65,6 +69,7 @@ builder.Services.AddSingleton(sp =>
         HistoryCipher.FromSetting(options.EncryptionKey));
 });
 
+builder.Services.AddSingleton(compliance);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(sp => new UserRateLimiter(
     sp.GetRequiredService<IOptions<BotOptions>>().Value.MaxRequestsPerUserPerMinute,

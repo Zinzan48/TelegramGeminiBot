@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Microsoft.Extensions.Configuration.Json;
 using TelegramGeminiBot.Services;
 
 namespace TelegramGeminiBot.Configuration;
@@ -166,6 +167,20 @@ public static class ProfileSetup
                 Directory.CreateDirectory(gemini.CliHome);
             }
         }
+    }
+
+    /// <summary>True when an appsettings*.json file (which ships next to the program and its data) sets <paramref name="key"/>.</summary>
+    public static bool IsSetInAppSettings(IConfiguration configuration, string key)
+    {
+        if (configuration is not IConfigurationRoot root)
+        {
+            return false;
+        }
+
+        return root.Providers.OfType<JsonConfigurationProvider>().Any(provider =>
+            Path.GetFileName(provider.Source.Path ?? string.Empty).StartsWith("appsettings", StringComparison.OrdinalIgnoreCase)
+            && provider.TryGet(key, out var value)
+            && !string.IsNullOrWhiteSpace(value));
     }
 
     public static bool IsSameOrParent(string candidate, string protectedPath)

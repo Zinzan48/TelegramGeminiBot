@@ -19,9 +19,12 @@ public static class CommandHints
         return install ? command + " --install" : command;
     }
 
-    public static string SetSetting(string key, string placeholder) => SetSetting(key, placeholder, IsDevelopment);
+    public static string SetSetting(string key, string placeholder, bool allowAppSettings = true) =>
+        SetSetting(key, placeholder, IsDevelopment, allowAppSettings);
 
-    public static string SetSetting(string key, string placeholder, bool isDevelopment) => isDevelopment
+    /// <param name="allowAppSettings">False for secrets that must not sit next to the data they protect.</param>
+    public static string SetSetting(string key, string placeholder, bool isDevelopment, bool allowAppSettings = true) => isDevelopment
         ? $"dotnet user-secrets --project TelegramGeminiBot set \"{key}\" \"{placeholder}\""
-        : $"Set the environment variable {key.Replace(":", "__")} to {placeholder}, or put it in appsettings.json next to the program.";
+        : $"Set the environment variable {key.Replace(":", "__")} to {placeholder}" +
+          (allowAppSettings ? ", or put it in appsettings.json next to the program." : ".");
 }

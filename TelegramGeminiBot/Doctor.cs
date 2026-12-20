@@ -11,7 +11,8 @@ namespace TelegramGeminiBot;
 /// </summary>
 public static class Doctor
 {
-    public static async Task<int> RunAsync(BotProfile bot, GeminiProfile gemini, bool install, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(BotProfile bot, GeminiProfile gemini, ChatHistoryOptions history, ComplianceSettings compliance,
+        bool install, CancellationToken cancellationToken)
     {
         Console.OutputEncoding = Encoding.UTF8;
         var info = BackendInfo.For(gemini.Backend);
@@ -35,6 +36,15 @@ public static class Doctor
         {
             checks.Add(new("Gemini settings", CheckStatus.Error, settingsError));
         }
+
+        // The history key is reported by ComplianceChecks below.
+        foreach (var invalid in bot.Validate(new(bot)))
+        {
+            checks.Add(new("Settings", CheckStatus.Error, invalid.ErrorMessage ?? "Invalid setting."));
+        }
+
+        checks.AddRange(ComplianceChecks.Check(bot, gemini, history, compliance.EncryptionKeyInAppSettings,
+            Environment.GetEnvironmentVariable("GEMINI_API_KEY")));
 
         if (gemini.Backend == AiBackend.GeminiCli)
         {
